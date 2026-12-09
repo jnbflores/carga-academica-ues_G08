@@ -1,0 +1,24 @@
+services:
+  mock-ecosistema:
+    build: ../mock-ecosistema
+    restart: unless-stopped
+    env_file: ./env/.env
+    ports:
+      - "4000:4000"
+
+  app1:
+    depends_on:
+      mock-ecosistema:
+        condition: service_started
+  app2:
+    depends_on:
+      mock-ecosistema:
+        condition: service_started
+  app3:
+    depends_on:
+      mock-ecosistema:
+        condition: service_started
+
+  nginx:
+    environment:
+      - NGINX_TEMPLATE=/etc/nginx/templates/nginx.intranet.conf.template

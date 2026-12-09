@@ -1,0 +1,8 @@
+node_modules/
+deploy/env/.env
+deploy/.env
+deploy/certs/*.pem
+deploy/certs/*.key
+deploy/certs/*.crt
+*.bak
+.DS_Store

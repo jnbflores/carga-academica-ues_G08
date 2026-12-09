@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gestión de Carga Académica | Universidad de El Salvador</title>
+<link rel="icon" type="image/png" href="/assets/logo-ues.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#7f1d1d" />
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+
+  <!-- Pantalla de Inicio de Sesión Institucional -->
+  <section id="login-view" class="login-wrapper">
+    <div class="login-left">
+      <div class="login-card">
+        <div class="login-header">
+          <img src="/assets/logo-ues.png" alt="Escudo Universidad de El Salvador" class="login-logo" />
+          <span class="login-badge">UNIVERSIDAD DE EL SALVADOR</span>
+          <h1>Sistema de Asignación de Carga Académica</h1>
+          <p>Gestión y aprobación de asignaciones docentes por ciclo</p>
+        </div>
+
+        <div id="login-alert" class="alert alert-error hidden"></div>
+
+        <form id="login-form">
+          <div class="form-group" style="margin-bottom: 1rem;">
+            <label for="login-correo">Perfil institucional</label>
+            <select id="login-correo" required>
+              <option value="director.isi@ues.edu.sv">Directora de Escuela (Ing. Laura Martínez)</option>
+              <option value="vicedecano.fia@ues.edu.sv">Vicedecano de Facultad (Ing. Roberto Morales)</option>
+              <option value="carlos.mendez@ues.edu.sv">Docente (Ing. Carlos Alberto Méndez)</option>
+              <option value="admin@ues.edu.sv">Administrador Académico</option>
+            </select>
+          </div>
+
+          <button type="submit" class="btn btn-primary" style="width: 100%;">
+            Ingresar al Sistema
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <div class="login-visual" aria-hidden="true">
+      <div class="login-visual-overlay"></div>
+    </div>
+  </section>
+
+  <!-- Panel Principal -->
+  <div id="app-view" class="hidden">
+    <header class="topbar">
+      <div class="topbar-brand-wrapper">
+        <div class="topbar-logo-box">
+          <img src="/assets/logo-ues.png" alt="Escudo UES" class="topbar-logo" />
+        </div>
+        <div class="topbar-brand">
+          <h2>Gestión de Carga Académica — UES</h2>
+          <span>Planificación Docente y Catálogo de Asignaturas</span>
+        </div>
+      </div>
+      <div class="topbar-user">
+        <span id="user-name"></span>
+        <span id="user-role" class="role-pill"></span>
+        <button id="logout-btn" class="btn btn-outline-light">Cerrar sesión</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="global-alert" class="alert hidden"></div>
+
+      <!-- Filtros Globales -->
+      <div class="card">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="filter-ciclo">Ciclo Académico</label>
+            <select id="filter-ciclo"></select>
+          </div>
+          <div class="form-group" id="group-filter-escuela">
+            <label for="filter-escuela">Escuela / Departamento</label>
+            <select id="filter-escuela">
+              <option value="">Todas las escuelas</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Estado del Ciclo</label>
+            <div id="ciclo-status-badge" style="padding: 0.45rem 0;"></div>
+          </div>
+          <div class="form-group">
+            <button id="btn-export-csv" class="btn btn-secondary">Exportar Reporte CSV</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Indicadores -->
+      <div class="kpi-grid">
+        <div class="kpi-box">
+          <div class="kpi-label">Total Asignaciones</div>
+          <div class="kpi-value" id="kpi-total">0</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Horas Semanales Asignadas</div>
+          <div class="kpi-value" id="kpi-horas">0 h</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Asignaciones Aprobadas</div>
+          <div class="kpi-value" id="kpi-aprobadas">0</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Pendientes / En Revisión</div>
+          <div class="kpi-value" id="kpi-pendientes">0</div>
+        </div>
+      </div>
+
+      <!-- Navegación -->
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="tab-asignaciones">Carga Académica</button>
+        <button class="tab-btn" id="tab-btn-docentes" data-tab="tab-docentes">Resumen por Docente</button>
+        <button class="tab-btn" id="tab-btn-materias" data-tab="tab-materias">Catálogo de Asignaturas</button>
+        <button class="tab-btn hidden" id="tab-btn-gobierno" data-tab="tab-gobierno">Ciclos y Auditoría</button>
+      </nav>
+
+      <!-- Pestaña 1: Asignaciones -->
+      <section id="tab-asignaciones" class="tab-panel">
+        <div id="card-nueva-asignacion" class="card">
+          <div class="card-header">
+            <h3>Nueva Asignación Docente</h3>
+          </div>
+          <form id="form-asignacion" class="form-grid">
+            <div class="form-group">
+              <label for="asig-materia">Asignatura</label>
+              <select id="asig-materia" required></select>
+            </div>
+            <div class="form-group">
+              <label for="asig-docente">Docente</label>
+              <select id="asig-docente" required></select>
+            </div>
+            <div class="form-group">
+              <label for="asig-gt">Grupo Teórico</label>
+              <input type="text" id="asig-gt" value="01" maxlength="5" required />
+            </div>
+            <div class="form-group">
+              <label for="asig-gl">Grupo Laboratorio</label>
+              <input type="text" id="asig-gl" value="01" maxlength="5" required />
+            </div>
+            <div class="form-group">
+              <label for="asig-horas">Horas Semanales</label>
+              <input type="number" id="asig-horas" min="1" max="40" value="4" required />
+            </div>
+            <div class="form-group">
+              <label for="asig-obs">Observaciones</label>
+              <input type="text" id="asig-obs" placeholder="Horario o aula sugerida" />
+            </div>
+            <div class="form-group">
+              <button type="submit" class="btn btn-primary">Guardar Asignación</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 id="titulo-tabla-asignaciones">Distribución de Carga del Ciclo</h3>
+          </div>
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Asignatura</th>
+                  <th>GT / GL</th>
+                  <th>Docente</th>
+                  <th>Horas</th>
+                  <th>Estado</th>
+                  <th>Observaciones</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-asignaciones"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+<!-- Pestaña 2: Resumen por Docente -->
+      <section id="tab-docentes" class="tab-panel hidden">
+        <div id="card-nuevo-docente" class="card">
+          <div class="card-header">
+            <h3>Registrar Docente en Escuela</h3>
+          </div>
+          <form id="form-docente" class="form-grid">
+            <div class="form-group">
+              <label for="doc-escuela">Escuela</label>
+              <select id="doc-escuela" required></select>
+            </div>
+            <div class="form-group">
+              <label for="doc-carnet">Carnet Empleado</label>
+              <input type="text" id="doc-carnet" placeholder="Ej. EMP-1005" required />
+            </div>
+            <div class="form-group">
+              <label for="doc-nombres">Nombres</label>
+              <input type="text" id="doc-nombres" placeholder="Ej. José Luis" required />
+            </div>
+            <div class="form-group">
+              <label for="doc-apellidos">Apellidos</label>
+              <input type="text" id="doc-apellidos" placeholder="Ej. Hernández Pérez" required />
+            </div>
+            <div class="form-group">
+              <label for="doc-correo">Correo Institucional</label>
+              <input type="email" id="doc-correo" placeholder="jose.hernandez@ues.edu.sv" required />
+            </div>
+            <div class="form-group">
+              <label for="doc-contrato">Contratación</label>
+              <select id="doc-contrato">
+                <option value="TIEMPO_COMPLETO">Tiempo Completo (40h)</option>
+                <option value="MEDIO_TIEMPO">Medio Tiempo (20h)</option>
+                <option value="HORA_CLASE">Hora Clase (12h)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="doc-max-horas">Tope Horas Semanales</label>
+              <input type="number" id="doc-max-horas" min="1" max="60" value="40" required />
+            </div>
+            <div class="form-group">
+              <button type="submit" class="btn btn-primary">Registrar Docente</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Horas Asignadas vs. Límite Contractual por Docente</h3>
+          </div>
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>Carnet</th>
+                  <th>Docente</th>
+                  <th>Contratación</th>
+                  <th>Horas Asignadas</th>
+                  <th>Tope Semanal</th>
+                  <th>Disponibilidad</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-docentes"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pestaña 3: Catálogo de Asignaturas -->
+      <section id="tab-materias" class="tab-panel hidden">
+        <div id="card-nueva-materia" class="card">
+          <div class="card-header">
+            <h3>Registrar Nueva Asignatura</h3>
+          </div>
+          <form id="form-materia" class="form-grid">
+            <div class="form-group">
+              <label for="mat-escuela">Escuela</label>
+              <select id="mat-escuela" required></select>
+            </div>
+            <div class="form-group">
+              <label for="mat-codigo">Código</label>
+              <input type="text" id="mat-codigo" placeholder="Ej. PRN115" required />
+            </div>
+            <div class="form-group">
+              <label for="mat-nombre">Nombre de la Asignatura</label>
+              <input type="text" id="mat-nombre" placeholder="Ej. Programación I" required />
+            </div>
+            <div class="form-group">
+              <label for="mat-uv">Unidades Valorativas (UV)</label>
+              <input type="number" id="mat-uv" min="1" max="10" value="4" required />
+            </div>
+            <div class="form-group">
+              <label for="mat-ht">Horas Teóricas</label>
+              <input type="number" id="mat-ht" min="0" max="20" value="2" required />
+            </div>
+            <div class="form-group">
+              <label for="mat-hp">Horas Prácticas</label>
+              <input type="number" id="mat-hp" min="0" max="20" value="2" required />
+            </div>
+            <div class="form-group">
+              <button type="submit" class="btn btn-primary">Agregar al Catálogo</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Asignaturas Registradas</h3>
+          </div>
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Asignatura</th>
+                  <th>UV</th>
+                  <th>H. Teóricas</th>
+                  <th>H. Prácticas</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-materias"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pestaña 4: Gestión de Ciclos y Auditoría (Vicedecano / Admin) -->
+      <section id="tab-gobierno" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header">
+            <h3>Apertura de Nuevo Ciclo Académico</h3>
+          </div>
+          <form id="form-ciclo" class="form-grid">
+            <div class="form-group">
+              <label for="ciclo-id">ID Ciclo (ej. 02-2026)</label>
+              <input type="text" id="ciclo-id" placeholder="02-2026" required />
+            </div>
+            <div class="form-group">
+              <label for="ciclo-nombre">Nombre Descriptivo</label>
+              <input type="text" id="ciclo-nombre" placeholder="Ciclo II - 2026" required />
+            </div>
+            <div class="form-group">
+              <label for="ciclo-anio">Año</label>
+              <input type="number" id="ciclo-anio" value="2026" min="2024" max="2035" required />
+            </div>
+            <div class="form-group">
+              <label for="ciclo-numero">Número de Ciclo</label>
+              <select id="ciclo-numero">
+                <option value="1">1 (Ciclo I)</option>
+                <option value="2" selected>2 (Ciclo II)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="ciclo-inicio">Fecha Inicio</label>
+              <input type="date" id="ciclo-inicio" value="2026-07-15" required />
+            </div>
+            <div class="form-group">
+              <label for="ciclo-fin">Fecha Fin</label>
+              <input type="date" id="ciclo-fin" value="2026-12-15" required />
+            </div>
+
+            <div class="form-group">
+              <button type="submit" class="btn btn-primary">Crear Ciclo</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Control de Ciclos Registrados</h3>
+          </div>
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Ciclo</th>
+                  <th>Año</th>
+                  <th>Estado</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-ciclos"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Publicación Oficial de Oferta Académica</h3>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between;">
+            <div>
+              <p style="margin:0 0 0.35rem 0;font-size:0.92rem;color:#374151;">
+                <strong>Módulos conectados:</strong> Expediente Docente y Planillas &nbsp;|&nbsp;
+                Inscripción Académica y Horarios
+              </p>
+              <span id="ecosistema-status-text" style="font-size:0.85rem;color:#6b7280;">
+                Estado: Listo para publicar la carga académica aprobada del ciclo seleccionado.
+              </span>
+            </div>
+            <button type="button" id="btn-sync-ecosistema" class="btn btn-primary">
+              Publicar Oferta Aprobada
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Bitácora de Auditoría Reciente</h3>
+          </div>
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fecha / Hora</th>
+                  <th>Usuario</th>
+                  <th>Acción</th>
+                  <th>Entidad / ID</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-auditoria"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+<!-- Modal para Editar Asignación (Director / Admin) -->
+  <div id="modal-editar" class="modal-backdrop hidden">
+    <div class="card modal-card">
+      <div class="card-header">
+        <h3>Editar Asignación Docente</h3>
+      </div>
+      <form id="form-editar-asignacion">
+        <input type="hidden" id="edit-asig-id" />
+        <input type="hidden" id="edit-asig-version" />
+        <div class="form-group" style="margin-bottom:0.85rem;">
+          <label for="edit-asig-docente">Docente Asignado</label>
+          <select id="edit-asig-docente" required></select>
+        </div>
+        <div class="form-group" style="margin-bottom:0.85rem;">
+          <label for="edit-asig-horas">Horas Semanales</label>
+          <input type="number" id="edit-asig-horas" min="1" max="40" required />
+        </div>
+        <div class="form-group" style="margin-bottom:1rem;">
+          <label for="edit-asig-obs">Observaciones / Horario</label>
+          <input type="text" id="edit-asig-obs" />
+        </div>
+        <div style="display:flex;gap:0.5rem;justify-content:flex-end;">
+          <button type="button" class="btn btn-secondary" onclick="cerrarModalEditar()">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Cambios</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+<!-- Modal para Rechazar con Observación (Vicedecano / Admin) -->
+  <div id="modal-rechazar" class="modal-backdrop hidden">
+    <div class="card modal-card">
+      <div class="card-header">
+        <h3>Rechazar Asignación</h3>
+      </div>
+      <form id="form-rechazar-asignacion">
+        <input type="hidden" id="rej-asig-id" />
+        <input type="hidden" id="rej-asig-version" />
+        <div class="form-group" style="margin-bottom:1rem;">
+          <label for="rej-asig-obs">Motivo del rechazo / Observación para la Escuela</label>
+          <input type="text" id="rej-asig-obs" placeholder="Ej. Sobrecarga horaria o traslape de grupo" required />
+        </div>
+        <div style="display:flex;gap:0.5rem;justify-content:flex-end;">
+          <button type="button" class="btn btn-secondary" onclick="cerrarModalRechazar()">Cancelar</button>
+          <button type="submit" class="btn btn-danger">Confirmar Rechazo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal para Ajustar Contratación / Tope Horario de Docente -->
+  <div id="modal-docente" class="modal-backdrop hidden">
+    <div class="card modal-card">
+      <div class="card-header">
+        <h3>Ajustar Límite Horario del Docente</h3>
+      </div>
+      <form id="form-editar-docente">
+        <input type="hidden" id="edit-doc-id" />
+        <div class="form-group" style="margin-bottom:0.85rem;">
+          <label>Docente</label>
+          <input type="text" id="edit-doc-nombre" disabled style="background:#f3f4f6;color:#374151;font-weight:600;" />
+        </div>
+        <div class="form-group" style="margin-bottom:0.85rem;">
+          <label for="edit-doc-contrato">Tipo de Contratación</label>
+          <select id="edit-doc-contrato">
+            <option value="TIEMPO_COMPLETO">Tiempo Completo (40h)</option>
+            <option value="MEDIO_TIEMPO">Medio Tiempo (20h)</option>
+            <option value="HORA_CLASE">Hora Clase (12h)</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:1rem;">
+          <label for="edit-doc-max-horas">Tope Máximo de Horas Semanales (1-60)</label>
+          <input type="number" id="edit-doc-max-horas" min="1" max="60" required />
+        </div>
+        <div style="display:flex;gap:0.5rem;justify-content:flex-end;">
+          <button type="button" class="btn btn-secondary" onclick="cerrarModalDocente()">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Cambios</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>
