@@ -1,4 +1,11 @@
 services:
+  mock-g06:
+    image: node:20-alpine
+    command: ["node", "/app/server.js"]
+    volumes:
+      - ./mock-g06:/app:ro
+      - ./certs:/certs:ro
+    restart: unless-stopped
   postgres:
     image: postgres:15-alpine
     restart: unless-stopped
@@ -9,7 +16,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ../database/schema/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
-      - ../database/seed/01_seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    #  - ../database/seed/01_seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -34,6 +41,11 @@ services:
     environment:
       - NODE_ID=app1
       - PORT=3000
+    volumes:
+      - ./certs/catalogos-ca.crt:/etc/ssl/certs/catalogos-ca.crt:ro
+      - ./certs/seminario-ca.crt:/etc/ssl/certs/seminario-ca.crt:ro
+      - ./certs/mock-g06.crt:/etc/ssl/certs/mock-g06.crt:ro
+      - C:/CargaAcademica/privado/grupo-08-proceso-grado.secret:/run/secrets/proceso-grado-client:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -47,6 +59,11 @@ services:
     environment:
       - NODE_ID=app2
       - PORT=3000
+    volumes:
+      - ./certs/catalogos-ca.crt:/etc/ssl/certs/catalogos-ca.crt:ro
+      - ./certs/seminario-ca.crt:/etc/ssl/certs/seminario-ca.crt:ro
+      - ./certs/mock-g06.crt:/etc/ssl/certs/mock-g06.crt:ro
+      - C:/CargaAcademica/privado/grupo-08-proceso-grado.secret:/run/secrets/proceso-grado-client:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -60,6 +77,11 @@ services:
     environment:
       - NODE_ID=app3
       - PORT=3000
+    volumes:
+      - ./certs/catalogos-ca.crt:/etc/ssl/certs/catalogos-ca.crt:ro
+      - ./certs/seminario-ca.crt:/etc/ssl/certs/seminario-ca.crt:ro
+      - ./certs/mock-g06.crt:/etc/ssl/certs/mock-g06.crt:ro
+      - C:/CargaAcademica/privado/grupo-08-proceso-grado.secret:/run/secrets/proceso-grado-client:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -84,3 +106,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+

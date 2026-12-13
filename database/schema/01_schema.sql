@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS materias (
     uv              INTEGER NOT NULL CHECK (uv >= 1 AND uv <= 10),
     horas_teoricas  INTEGER NOT NULL DEFAULT 0 CHECK (horas_teoricas >= 0 AND horas_teoricas <= 20),
     horas_practicas INTEGER NOT NULL DEFAULT 0 CHECK (horas_practicas >= 0 AND horas_practicas <= 20),
+    ciclo_pensum    INTEGER,
+    paridad_ciclo   VARCHAR(10) NOT NULL DEFAULT 'AMBOS'
+                    CHECK (paridad_ciclo IN ('PAR', 'IMPAR', 'AMBOS')),
     activa          BOOLEAN NOT NULL DEFAULT TRUE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -102,6 +105,8 @@ CREATE TABLE IF NOT EXISTS auditoria_carga (
 -- Índices para consultas frecuentes y reportes
 CREATE INDEX IF NOT EXISTS idx_escuelas_facultad ON escuelas(facultad_id);
 CREATE INDEX IF NOT EXISTS idx_materias_escuela ON materias(escuela_id);
+ALTER TABLE materias ADD COLUMN IF NOT EXISTS ciclo_pensum INTEGER;
+ALTER TABLE materias ADD COLUMN IF NOT EXISTS paridad_ciclo VARCHAR(10) NOT NULL DEFAULT 'AMBOS';
 CREATE INDEX IF NOT EXISTS idx_docentes_escuela ON docentes(escuela_id);
 CREATE INDEX IF NOT EXISTS idx_carga_ciclo ON asignaciones_carga(ciclo_id);
 CREATE INDEX IF NOT EXISTS idx_carga_docente ON asignaciones_carga(docente_id);
@@ -119,3 +124,18 @@ DROP TRIGGER IF EXISTS trg_auditoria_inmutable ON auditoria_carga;
 CREATE TRIGGER trg_auditoria_inmutable
 BEFORE UPDATE OR DELETE ON auditoria_carga
 FOR EACH ROW EXECUTE FUNCTION prevenir_modificacion_auditoria();
+-- 9. Usuario de aplicación con mínimo privilegio (sin DDL: DROP, ALTER, TRUNCATE)
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'app_user') THEN
+        CREATE ROLE app_user LOGIN PASSWORD 'app_pass_ues_2026';
+    END IF;
+END
+$$;
+
+GRANT CONNECT ON DATABASE carga_academica TO app_user;
+GRANT USAGE ON SCHEMA public TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO app_user;

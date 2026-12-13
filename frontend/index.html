@@ -22,23 +22,66 @@
           <p>Gestión y aprobación de asignaciones docentes por ciclo</p>
         </div>
 
-        <div id="login-alert" class="alert alert-error hidden"></div>
+      <div id="login-alert" class="alert alert-error hidden"></div>
 
-        <form id="login-form">
+      <!-- SSO Campus oculto temporalmente mientras G01 registra el callback
+        <a
+          href="/api/v1/auth/sso/login"
+          class="btn btn-primary"
+          style="display: block; width: 100%; text-align: center; text-decoration: none; margin-bottom: 1rem; background: #1e3a8a; border-color: #1e3a8a;"
+        >
+          Iniciar sesión con Campus
+        </a>
+
+        <div style="text-align: center; color: #6b7280; font-size: 0.85rem; margin-bottom: 1rem;">
+          — o ingrese con sus credenciales directas —
+        </div>
+      -->
+
+<form id="login-form">
+          <div class="form-group" style="margin-bottom: 0.85rem;">
+            <label for="login-correo">Correo institucional</label>
+            <input
+              type="email"
+              id="login-correo"
+              placeholder="usuario@ues.edu.sv"
+              autocomplete="username"
+              required
+            />
+          </div>
+
           <div class="form-group" style="margin-bottom: 1rem;">
-            <label for="login-correo">Perfil institucional</label>
-            <select id="login-correo" required>
+            <label for="login-password">Contraseña</label>
+            <input
+              type="password"
+              id="login-password"
+              placeholder="••••••••"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+
+          <button type="submit" id="btn-login-submit" class="btn btn-primary" style="width: 100%;">
+            Iniciar sesión 
+          </button>
+        </form>
+
+        <details style="margin-top: 1.15rem; border-top: 1px solid #e5e7eb; padding-top: 0.85rem;">
+          <summary style="cursor: pointer; font-size: 0.84rem; color: #6b7280; user-select: none;">
+            Acceso rápido de pruebas (Modo Intranet / Sin IdP)
+          </summary>
+          <div style="margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem;">
+            <select id="login-demo-perfil" style="font-size: 0.88rem;">
               <option value="director.isi@ues.edu.sv">Directora de Escuela (Ing. Laura Martínez)</option>
               <option value="vicedecano.fia@ues.edu.sv">Vicedecano de Facultad (Ing. Roberto Morales)</option>
               <option value="carlos.mendez@ues.edu.sv">Docente (Ing. Carlos Alberto Méndez)</option>
               <option value="admin@ues.edu.sv">Administrador Académico</option>
             </select>
+            <button type="button" id="btn-login-demo" class="btn btn-secondary" style="width: 100%; font-size: 0.88rem;">
+              Entrar en modo demostración
+            </button>
           </div>
-
-          <button type="submit" class="btn btn-primary" style="width: 100%;">
-            Ingresar al Sistema
-          </button>
-        </form>
+        </details>
       </div>
     </div>
 
@@ -211,14 +254,14 @@
             <div class="form-group">
               <label for="doc-contrato">Contratación</label>
               <select id="doc-contrato">
-                <option value="TIEMPO_COMPLETO">Tiempo Completo (40h)</option>
-                <option value="MEDIO_TIEMPO">Medio Tiempo (20h)</option>
-                <option value="HORA_CLASE">Hora Clase (12h)</option>
+                <option value="TIEMPO_COMPLETO">Tiempo Completo (Máx. 14h aula)</option>
+                <option value="MEDIO_TIEMPO">Medio Tiempo (Máx. 14h aula)</option>
+                <option value="HORA_CLASE">Hora Clase (Máx. 12h aula)</option>
               </select>
             </div>
             <div class="form-group">
               <label for="doc-max-horas">Tope Horas Semanales</label>
-              <input type="number" id="doc-max-horas" min="1" max="60" value="40" required />
+              <input type="number" id="doc-max-horas" min="1" max="14" value="14" required />
             </div>
             <div class="form-group">
               <button type="submit" class="btn btn-primary">Registrar Docente</button>
@@ -249,11 +292,58 @@
         </div>
       </section>
 
-      <!-- Pestaña 3: Catálogo de Asignaturas -->
+<!-- Pestaña 3: Catálogo de Asignaturas -->
       <section id="tab-materias" class="tab-panel hidden">
+        <div id="card-facultades-ues" class="card hidden">
+          <div class="card-header" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;justify-content:space-between;">
+            <h3>Sincronización con Catálogo Institucional UES</h3>
+            <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+              <button id="btn-facultades-ues" type="button" class="btn btn-secondary">Consultar Facultades</button>
+              <button id="btn-sync-escuelas-ues" type="button" class="btn btn-secondary">Sincronizar Escuelas</button>
+              <button id="btn-sync-docentes-ues" type="button" class="btn btn-primary">Sincronizar Docentes (IdP)</button>
+            </div>
+          </div>
+          <p id="estado-facultades-ues" role="status" style="font-size:0.88rem;color:#4b5563;"></p>
+
+          <form id="form-sync-materias-ues" class="form-grid" style="margin-top:0.75rem;border-top:1px solid #e5e7eb;padding-top:0.85rem;">
+            <div class="form-group">
+              <label for="sync-escuela-local">Escuela Destino (Local)</label>
+              <select id="sync-escuela-local" required></select>
+            </div>
+            <div class="form-group">
+              <label for="sync-codigo-ues">Escuela en UES (G01)</label>
+              <select id="sync-codigo-ues" required>
+                <option value="">Cargando escuelas disponibles en G01...</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="sync-ciclo-paridad">Ciclo a Importar</label>
+              <select id="sync-ciclo-paridad">
+                <option value="">Todos los ciclos</option>
+                <option value="impar">Ciclos Impares (I)</option>
+                <option value="par">Ciclos Pares (II)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <button type="submit" id="btn-sync-materias-ues" class="btn btn-primary">
+                Importar Materias a Base Local
+              </button>
+            </div>
+          </form>
+
+          <div class="table-responsive" style="margin-top:0.75rem;">
+            <table>
+              <thead>
+                <tr><th>Código</th><th>Facultad</th></tr>
+              </thead>
+              <tbody id="tbody-facultades-ues"></tbody>
+            </table>
+          </div>
+        </div>
+
         <div id="card-nueva-materia" class="card">
           <div class="card-header">
-            <h3>Registrar Nueva Asignatura</h3>
+            <h3>Registrar Nueva Asignatura Manualmente</h3>
           </div>
           <form id="form-materia" class="form-grid">
             <div class="form-group">
@@ -287,13 +377,22 @@
         </div>
 
         <div class="card">
-          <div class="card-header">
-            <h3>Asignaturas Registradas</h3>
+          <div class="card-header" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;justify-content:space-between;">
+            <h3>Asignaturas Registradas en Catálogo Local</h3>
+            <div style="display:flex;gap:0.5rem;align-items:center;">
+              <label for="filtro-mat-paridad" style="font-size:0.85rem;margin:0;">Filtrar por ciclo:</label>
+              <select id="filtro-mat-paridad" style="font-size:0.85rem;padding:0.35rem 0.6rem;">
+                <option value="TODOS">Todos</option>
+                <option value="IMPAR">Ciclo Impar</option>
+                <option value="PAR">Ciclo Par</option>
+              </select>
+            </div>
           </div>
           <div class="table-responsive">
             <table>
               <thead>
                 <tr>
+                  <th>Ciclo</th>
                   <th>Código</th>
                   <th>Asignatura</th>
                   <th>UV</th>
@@ -477,14 +576,14 @@
         <div class="form-group" style="margin-bottom:0.85rem;">
           <label for="edit-doc-contrato">Tipo de Contratación</label>
           <select id="edit-doc-contrato">
-            <option value="TIEMPO_COMPLETO">Tiempo Completo (40h)</option>
-            <option value="MEDIO_TIEMPO">Medio Tiempo (20h)</option>
-            <option value="HORA_CLASE">Hora Clase (12h)</option>
+            <option value="TIEMPO_COMPLETO">Tiempo Completo (Máx. 14h aula)</option>
+            <option value="MEDIO_TIEMPO">Medio Tiempo (Máx. 14h aula)</option>
+            <option value="HORA_CLASE">Hora Clase (Máx. 12h aula)</option>
           </select>
         </div>
         <div class="form-group" style="margin-bottom:1rem;">
-          <label for="edit-doc-max-horas">Tope Máximo de Horas Semanales (1-60)</label>
-          <input type="number" id="edit-doc-max-horas" min="1" max="60" required />
+          <label for="edit-doc-max-horas">Tope Máximo de Horas Aula Semanales (1-14)</label>
+          <input type="number" id="edit-doc-max-horas" min="1" max="14" required />
         </div>
         <div style="display:flex;gap:0.5rem;justify-content:flex-end;">
           <button type="button" class="btn btn-secondary" onclick="cerrarModalDocente()">Cancelar</button>

@@ -1,8 +1,202 @@
-const express = require('express');
+﻿const express = require('express');
 const { pool } = require('../config/db');
 const { requireUserAuth, requireRole } = require('../middlewares/auth');
+const { consultarFacultadesUes, consultarEscuelasUes, consultarMateriasEscuelaUes, consultarDocentesIdp } = require('../services/catalogos-ues');
+const { consultarTesisDocente } = require('../services/proceso-grado');
 
 const router = express.Router();
+
+router.get('/catalogos/facultades-ues', requireUserAuth, requireRole('ADMIN'), async (req, res) => {
+  try {
+    const data = await consultarFacultadesUes();
+    res.json({ data });
+  } catch (error) {
+    console.warn('[Catálogos UES]', error.message);
+    res.status(502).json({ error: 'No se pudo consultar el catálogo de facultades de la UES' });
+  }
+});
+
+// Consultar escuelas oficiales desde Catálogos UES (Grupo 01)
+router.get('/catalogos/escuelas-ues', requireUserAuth, requireRole('DIRECTOR', 'VICEDECANO', 'ADMIN'), async (req, res) => {
+  try {
+    const data = await consultarEscuelasUes(req.query.facultad || '');
+    res.json({ data });
+  } catch (error) {
+    console.warn('[Catálogos UES - Escuelas]', error.message);
+    res.status(502).json({ error: 'No se pudo consultar las escuelas en el servicio de catálogos' });
+  }
+});
+
+// Sincronizar / Importar materias por Escuela y Ciclo desde Catálogos UES (Grupo 01) al catálogo local
+router.post(
+  '/catalogos/sincronizar-materias',
+  requireUserAuth,
+  requireRole('DIRECTOR', 'VICEDECANO', 'ADMIN'),
+  async (req, res) => {
+    const { escuela_id, codigo_escuela_ues, ciclo = '' } = req.body || {};
+
+    if (!escuela_id || !codigo_escuela_ues) {
+      return res.status(400).json({ error: 'Debe indicar la escuela local y el código oficial de la escuela (ej. EIC, EISI)' });
+    }
+
+    if (
+      req.user.rol === 'DIRECTOR' &&
+      req.user.escuela_id &&
+      escuela_id !== req.user.escuela_id
+    ) {
+      return res.status(403).json({ error: 'Solo puede sincronizar materias para su propia escuela' });
+    }
+
+    try {
+      // Asegurar columnas de ciclo en instalaciones existentes
+      // Esquema validado en 01_schema.sql
+      
+
+      const materiasUes = await consultarMateriasEscuelaUes(codigo_escuela_ues, ciclo);
+      if (!materiasUes.length) {
+        return res.status(404).json({ error: `No se encontraron materias para ${codigo_escuela_ues} en Catálogos UES` });
+      }
+
+      let importadas = 0;
+      for (const m of materiasUes) {
+        const matId = `MAT-${m.codigo}`;
+        await pool.query(
+          `INSERT INTO materias (id, escuela_id, codigo, nombre, uv, horas_teoricas, horas_practicas, ciclo_pensum, paridad_ciclo, activa)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE)
+           ON CONFLICT (codigo) DO UPDATE SET
+             escuela_id = EXCLUDED.escuela_id,
+             nombre = EXCLUDED.nombre,
+             uv = EXCLUDED.uv,
+             ciclo_pensum = COALESCE(EXCLUDED.ciclo_pensum, materias.ciclo_pensum),
+             paridad_ciclo = EXCLUDED.paridad_ciclo,
+             activa = TRUE,
+             updated_at = NOW()`,
+          [matId, escuela_id, m.codigo, m.nombre, m.uv, m.horas_teoricas, m.horas_practicas, m.ciclo_pensum, m.paridad_ciclo]
+        );
+        importadas += 1;
+      }
+
+      await pool.query(
+        `INSERT INTO auditoria_carga (entidad, entidad_id, accion, usuario_id, detalle)
+         VALUES ('materias', $1, 'SINCRONIZAR_G01', $2, $3)`,
+        [
+          escuela_id,
+          req.user.correo || req.user.sub,
+          JSON.stringify({ codigo_escuela_ues, ciclo: ciclo || 'TODOS', total_importadas: importadas }),
+        ]
+      );
+
+      res.json({
+        mensaje: `Se sincronizaron ${importadas} materias de ${codigo_escuela_ues} al catálogo local`,
+        total_importadas: importadas,
+        materias: materiasUes,
+      });
+    } catch (error) {
+      console.warn('[Sincronizar Materias G01]', error.message);
+      res.status(502).json({
+        error: `No se pudo sincronizar con el servicio de catálogos: ${error.message === "The operation was aborted" ? "Servicio externo no disponible (tiempo de espera agotado)" : error.message}`,
+      });
+    }
+  }
+);
+
+// Sincronizar Facultades y Escuelas oficiales desde Catálogos UES (Grupo 01)
+router.post(
+  '/catalogos/sincronizar-escuelas',
+  requireUserAuth,
+  requireRole('ADMIN'),
+  async (req, res) => {
+    try {
+      const escuelasUes = await consultarEscuelasUes();
+      if (!escuelasUes.length) {
+        return res.status(404).json({ error: 'No se recibieron escuelas desde el servicio de catálogos' });
+      }
+
+      let sincronizadas = 0;
+      for (const e of escuelasUes) {
+        const facCod = String(e.facultad_codigo || 'FAC-UES').trim().toUpperCase().slice(0, 20);
+        const facNombre = String(e.facultad || 'Facultad UES').trim();
+        const escCod = String(e.codigo || '').trim().toUpperCase();
+        const escNombre = String(e.nombre || '').trim();
+        if (!escCod || !escNombre) continue;
+
+        await pool.query(
+          `INSERT INTO facultades (id, nombre, codigo_oficial, activa)
+           VALUES ($1, $2, $3, TRUE)
+           ON CONFLICT (codigo_oficial) DO UPDATE SET nombre = EXCLUDED.nombre, activa = TRUE, updated_at = NOW()`,
+          [facCod, facNombre, facCod]
+        );
+
+        const facRow = await pool.query('SELECT id FROM facultades WHERE codigo_oficial = $1 LIMIT 1', [facCod]);
+        const facultadId = facRow.rows[0]?.id || facCod;
+
+        await pool.query(
+          `INSERT INTO escuelas (id, facultad_id, nombre, activa)
+           VALUES ($1, $2, $3, TRUE)
+           ON CONFLICT (id) DO UPDATE SET facultad_id = EXCLUDED.facultad_id, nombre = EXCLUDED.nombre, activa = TRUE, updated_at = NOW()`,
+          [`ESC-${escCod}`, facultadId, escNombre]
+        );
+        sincronizadas += 1;
+      }
+
+      res.json({
+        mensaje: `Se sincronizaron ${sincronizadas} escuelas oficiales al catálogo local`,
+        total_sincronizadas: sincronizadas,
+      });
+    } catch (error) {
+      console.warn('[Sincronizar Escuelas G01]', error.message);
+      res.status(502).json({ error: `No se pudo sincronizar escuelas con el servicio de catálogos: ${error.message === "The operation was aborted" ? "Servicio externo no disponible (tiempo de espera agotado)" : error.message}` });
+    }
+  }
+);
+
+// Sincronizar Docentes activos desde Directorio IdP (Grupo 01)
+router.post(
+  '/catalogos/sincronizar-docentes',
+  requireUserAuth,
+  requireRole('ADMIN'),
+  async (req, res) => {
+    const { escuela_id_defecto = 'ESC-ISI' } = req.body || {};
+    try {
+      const docentesIdp = await consultarDocentesIdp();
+      if (!docentesIdp.length) {
+        return res.status(404).json({ error: 'No se encontraron docentes activos en el proveedor de identidad' });
+      }
+
+      let sincronizados = 0;
+      for (const d of docentesIdp) {
+        const idpId = String(d.id || '').trim().slice(0, 36);
+        const carnet = String(d.codigo || `IDP-${idpId.slice(0, 8)}`).trim().toUpperCase().slice(0, 30);
+        const nombres = String(d.nombres || '').trim();
+        const apellidos = String(d.apellidos || '').trim();
+        const correo = String(d.correo || '').trim().toLowerCase();
+        if (!idpId || !nombres || !correo) continue;
+
+        await pool.query(
+          `INSERT INTO docentes (id, escuela_id, carnet_empleado, nombres, apellidos, correo, tipo_contratacion, max_horas_semanales, activo)
+           VALUES ($1, $2, $3, $4, $5, $6, 'TIEMPO_COMPLETO', 40, TRUE)
+           ON CONFLICT (correo) DO UPDATE SET
+             carnet_empleado = EXCLUDED.carnet_empleado,
+             nombres = EXCLUDED.nombres,
+             apellidos = EXCLUDED.apellidos,
+             activo = TRUE,
+             updated_at = NOW()`,
+          [idpId, escuela_id_defecto, carnet, nombres, apellidos || 'UES', correo]
+        );
+        sincronizados += 1;
+      }
+
+      res.json({
+        mensaje: `Se sincronizaron ${sincronizados} docentes activos desde el proveedor de identidad`,
+        total_sincronizados: sincronizados,
+      });
+    } catch (error) {
+      console.warn('[Sincronizar Docentes G01]', error.message);
+      res.status(502).json({ error: `No se pudo sincronizar docentes con el proveedor de identidad: ${error.message === "The operation was aborted" ? "Servicio externo no disponible (tiempo de espera agotado)" : error.message}` });
+    }
+  }
+);
+
 
 // Obtener catálogos base (facultades, escuelas, ciclos, materias, docentes)
 router.get('/catalogos', requireUserAuth, async (req, res) => {
@@ -10,12 +204,16 @@ router.get('/catalogos', requireUserAuth, async (req, res) => {
     const isVicedecano = req.user.rol === 'VICEDECANO' && req.user.facultad_id;
     const isDirector = req.user.rol === 'DIRECTOR' && req.user.escuela_id;
 
+    const facultadesPermitidas = ['FAC-ING', 'FACULTAD-DE-INGENIER'].includes(req.user.facultad_id)
+      ? ['FAC-ING', 'FACULTAD-DE-INGENIER']
+      : [req.user.facultad_id];
+
     const [facultades, escuelas, ciclos, materias, docentes] = await Promise.all([
       isVicedecano
-        ? pool.query('SELECT * FROM facultades WHERE activa = TRUE AND id = $1 ORDER BY nombre', [req.user.facultad_id])
+        ? pool.query('SELECT * FROM facultades WHERE activa = TRUE AND id = ANY($1) ORDER BY nombre', [facultadesPermitidas])
         : pool.query('SELECT * FROM facultades WHERE activa = TRUE ORDER BY nombre'),
       isVicedecano
-        ? pool.query('SELECT * FROM escuelas WHERE activa = TRUE AND facultad_id = $1 ORDER BY nombre', [req.user.facultad_id])
+        ? pool.query('SELECT * FROM escuelas WHERE activa = TRUE AND facultad_id = ANY($1) ORDER BY nombre', [facultadesPermitidas])
         : pool.query('SELECT * FROM escuelas WHERE activa = TRUE ORDER BY nombre'),
       pool.query('SELECT * FROM ciclos ORDER BY anio DESC, numero DESC'),
       isDirector
@@ -24,20 +222,12 @@ router.get('/catalogos', requireUserAuth, async (req, res) => {
         ? pool.query(
             `SELECT m.* FROM materias m
              JOIN escuelas e ON e.id = m.escuela_id
-             WHERE m.activa = TRUE AND e.facultad_id = $1
+             WHERE m.activa = TRUE AND e.facultad_id = ANY($1)
              ORDER BY m.codigo`,
-            [req.user.facultad_id]
+            [facultadesPermitidas]
           )
         : pool.query('SELECT * FROM materias WHERE activa = TRUE ORDER BY codigo'),
-      isVicedecano
-        ? pool.query(
-            `SELECT d.* FROM docentes d
-             JOIN escuelas e ON e.id = d.escuela_id
-             WHERE d.activo = TRUE AND e.facultad_id = $1
-             ORDER BY d.apellidos, d.nombres`,
-            [req.user.facultad_id]
-          )
-        : pool.query('SELECT * FROM docentes WHERE activo = TRUE ORDER BY apellidos, nombres'),
+      pool.query('SELECT * FROM docentes WHERE activo = TRUE ORDER BY apellidos, nombres'),
     ]);
 
     res.json({
@@ -158,15 +348,17 @@ router.post(
         return res.status(403).json({ error: 'Solo puede asignar carga de asignaturas de su propia escuela' });
       }
 
-      // 3. Validar tope de horas semanales del docente en ese ciclo
+// 3. Validar tope de horas semanales del docente en ese ciclo (descontando tesis del Grupo 06)
       const docRes = await client.query(
-        'SELECT max_horas_semanales FROM docentes WHERE id = $1 FOR UPDATE',
+        'SELECT id, carnet_empleado, max_horas_semanales FROM docentes WHERE id = $1 FOR UPDATE',
         [docente_id]
       );
       if (!docRes.rows.length) {
         await client.query('ROLLBACK');
         return res.status(404).json({ error: 'Docente no encontrado' });
       }
+
+      const infoTesis = await consultarTesisDocente(docRes.rows[0], ciclo_id);
 
       const sumRes = await client.query(
         `SELECT COALESCE(SUM(horas_asignadas), 0)::int AS total
@@ -176,11 +368,16 @@ router.post(
       );
 
       const horasActuales = sumRes.rows[0].total;
-      const maxHoras = docRes.rows[0].max_horas_semanales;
-      if (horasActuales + Number(horas_asignadas) > maxHoras) {
+      const topeBaseInstitucional = Math.min(Number(docRes.rows[0].max_horas_semanales || 14), 14);
+      const maxHorasEfectivo = Math.max(0, topeBaseInstitucional - infoTesis.horas_descontadas);
+      if (horasActuales + Number(horas_asignadas) > maxHorasEfectivo) {
         await client.query('ROLLBACK');
+        const detalleTesis =
+          infoTesis.tesis_activas > 0
+            ? ` [Descuento de ${infoTesis.horas_descontadas}h por ${infoTesis.tesis_activas} tesis en Proceso de Grado]`
+            : '';
         return res.status(409).json({
-          error: `El docente excede su límite semanal (${horasActuales} + ${horas_asignadas} > ${maxHoras}h)`,
+          error: `El docente excede su límite semanal (${horasActuales} + ${horas_asignadas} > ${maxHorasEfectivo}h)${detalleTesis}`,
         });
       }
 
@@ -292,20 +489,22 @@ router.put(
         });
       }
 
-      // 5. Validar tope de horas si el nuevo estado no es RECHAZADA
+// 5. Validar tope de horas si el nuevo estado no es RECHAZADA (descontando tesis del Grupo 06)
       const nuevoDocenteId = docente_id || actual.docente_id;
       const nuevasHoras = horas_asignadas !== undefined ? Number(horas_asignadas) : actual.horas_asignadas;
       const nuevoEstado = estado || actual.estado;
 
       if (nuevoEstado !== 'RECHAZADA') {
         const docRes = await client.query(
-          'SELECT max_horas_semanales FROM docentes WHERE id = $1 FOR UPDATE',
+          'SELECT id, carnet_empleado, max_horas_semanales FROM docentes WHERE id = $1 FOR UPDATE',
           [nuevoDocenteId]
         );
         if (!docRes.rows.length) {
           await client.query('ROLLBACK');
           return res.status(404).json({ error: 'Docente no encontrado' });
         }
+
+        const infoTesis = await consultarTesisDocente(docRes.rows[0], actual.ciclo_id);
 
         const sumRes = await client.query(
           `SELECT COALESCE(SUM(horas_asignadas), 0)::int AS total
@@ -315,11 +514,16 @@ router.put(
         );
 
         const horasOtras = sumRes.rows[0].total;
-        const maxHoras = docRes.rows[0].max_horas_semanales;
-        if (horasOtras + nuevasHoras > maxHoras) {
+        const topeBaseInstitucional = Math.min(Number(docRes.rows[0].max_horas_semanales || 14), 14);
+      const maxHorasEfectivo = Math.max(0, topeBaseInstitucional - infoTesis.horas_descontadas);
+        if (horasOtras + nuevasHoras > maxHorasEfectivo) {
           await client.query('ROLLBACK');
+          const detalleTesis =
+            infoTesis.tesis_activas > 0
+              ? ` [Descuento de ${infoTesis.horas_descontadas}h por ${infoTesis.tesis_activas} tesis en Proceso de Grado]`
+              : '';
           return res.status(409).json({
-            error: `El docente excede su límite semanal (${horasOtras} + ${nuevasHoras} > ${maxHoras}h)`,
+            error: `El docente excede su límite semanal (${horasOtras} + ${nuevasHoras} > ${maxHorasEfectivo}h)${detalleTesis}`,
           });
         }
       }
@@ -528,7 +732,7 @@ router.patch(
   }
 );
 
-// Consultar bitácora de auditoría (Vicedecano o Admin)
+// Consultar bitácora de auditorÃ­a (Vicedecano o Admin)
 router.get(
   '/auditoria',
   requireUserAuth,
@@ -543,7 +747,7 @@ router.get(
       );
       res.json(rows);
     } catch (err) {
-      res.status(500).json({ error: 'Error consultando auditoría', detalle: err.message });
+      res.status(500).json({ error: 'Error consultando auditorÃ­a', detalle: err.message });
     }
   }
 );
@@ -717,3 +921,4 @@ router.post(
 );
 
 module.exports = router;
+

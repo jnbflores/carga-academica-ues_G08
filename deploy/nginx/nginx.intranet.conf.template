@@ -58,13 +58,13 @@ http {
             proxy_next_upstream_tries 3;
         }
 
-        # Proxy hacia simulador de identidad en modo Intranet
-        location /auth/ {
-            proxy_pass http://mock-ecosistema:4000/auth/;
-            proxy_set_header Host $host;
-            proxy_set_header X-Real-IP $remote_addr;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header X-Forwarded-Proto $scheme;
-        }
+        # Proxy hacia simulador de identidad en modo Intranet (deshabilitado)
+        # location /auth/ {
+        #     proxy_pass http://mock-ecosistema:4000/auth/;
+        #     proxy_set_header Host $host;
+        #     proxy_set_header X-Real-IP $remote_addr;
+        #     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        #     proxy_set_header X-Forwarded-Proto $scheme;
+        # }
     }
 }

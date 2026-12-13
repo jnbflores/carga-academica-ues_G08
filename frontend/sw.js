@@ -1,11 +1,11 @@
-const CACHE_NAME = 'carga-academica-ues-v18';
+﻿const CACHE_NAME = 'carga-academica-ues-v25';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
   '/assets/styles.css',
   '/assets/app.js',
-  '/assets/icon.svg'
+  '/assets/logo-ues.png'
 ];
 
 self.addEventListener('install', (event) => {

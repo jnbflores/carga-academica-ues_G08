@@ -1,17 +1,20 @@
 const express = require('express');
 const { pool } = require('../config/db');
 const { requireServiceAuth } = require('../middlewares/auth');
+const { consultarTesisDocente } = require('../services/proceso-grado');
 
 const router = express.Router();
 
-// INT-04: Consulta de carga académica aprobada de un docente (para RRHH / Planillas / Otros grupos)
+// INT-04: Consulta de carga académica aprobada de un docente (para RRHH / Planillas / Grupo 06 Proceso de Grado)
 router.get('/docentes/:identificador/carga', requireServiceAuth, async (req, res) => {
   const { identificador } = req.params;
   const { ciclo_id } = req.query;
 
   try {
     const docRes = await pool.query(
-      'SELECT id, carnet_empleado, nombres, apellidos, correo, tipo_contratacion, max_horas_semanales FROM docentes WHERE id = $1 OR carnet_empleado = $1',
+      `SELECT id, carnet_empleado, nombres, apellidos, correo, tipo_contratacion, max_horas_semanales
+       FROM docentes
+       WHERE id = $1 OR carnet_empleado = $1 OR correo = $1`,
       [identificador]
     );
     if (!docRes.rows.length) {
@@ -35,11 +38,26 @@ router.get('/docentes/:identificador/carga', requireServiceAuth, async (req, res
       params
     );
 
-    const totalHoras = cargaRes.rows.reduce((acc, r) => acc + r.horas_asignadas, 0);
+    const totalHorasClase = cargaRes.rows.reduce((acc, r) => acc + r.horas_asignadas, 0);
+    const infoTesis = await consultarTesisDocente(docente, ciclo_id);
+
+    // Regla institucional: tope base de 14h semanales (o contractual si es menor), menos 2h por cada tesis activa
+    const topeBaseInstitucional = Math.min(Number(docente.max_horas_semanales || 14), 14);
+    const topeEfectivoClase = Math.max(0, topeBaseInstitucional - infoTesis.horas_descontadas);
+    const horasDisponiblesClase = Math.max(0, topeEfectivoClase - totalHorasClase);
 
     res.json({
       docente,
-      total_horas_aprobadas: totalHoras,
+      total_horas_aprobadas: totalHorasClase,
+      regla_institucional: {
+        tope_base_horas: topeBaseInstitucional,
+        tesis_activas: infoTesis.tesis_activas,
+        horas_descontadas_por_tesis: infoTesis.horas_descontadas,
+        tope_efectivo_horas_clase: topeEfectivoClase,
+        horas_disponibles_clase: horasDisponiblesClase,
+        puede_asesorar_nueva_tesis: horasDisponiblesClase >= 2,
+        fuente_tesis: infoTesis.fuente,
+      },
       asignaciones: cargaRes.rows,
     });
   } catch (err) {

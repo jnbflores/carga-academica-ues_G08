@@ -1,0 +1,15 @@
+x-catalogos-ues: &catalogos-ues
+  env_file:
+    - ./env/catalogos.local.env
+  environment:
+    CATALOGOS_CA: /run/catalogos/catalogos-ca.crt
+  volumes:
+    - ./certs/catalogos-ca.crt:/run/catalogos/catalogos-ca.crt:ro
+
+services:
+  app1:
+    <<: *catalogos-ues
+  app2:
+    <<: *catalogos-ues
+  app3:
+    <<: *catalogos-ues

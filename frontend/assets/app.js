@@ -1,4 +1,4 @@
-const state = {
+﻿const state = {
   token: localStorage.getItem('ues_carga_token') || null,
   user: JSON.parse(localStorage.getItem('ues_carga_user') || 'null'),
   catalogos: { facultades: [], escuelas: [], ciclos: [], materias: [], docentes: [] },
@@ -35,21 +35,21 @@ async function apiFetch(path, options = {}) {
   return data;
 }
 
-// Inicio de sesión contra servicio de autenticación
-document.getElementById('login-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const correo = document.getElementById('login-correo').value;
+async function ejecutarLogin(payload, boton) {
   const loginAlert = document.getElementById('login-alert');
   loginAlert.classList.add('hidden');
+  if (boton) boton.disabled = true;
 
   try {
-    const res = await fetch('/auth/token', {
+    const res = await fetch('/api/v1/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ correo }),
+      body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error('No se pudo validar la sesión institucional');
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'No se pudo validar la sesión institucional');
+    }
 
     state.token = data.access_token;
     state.user = data.user;
@@ -59,7 +59,24 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
   } catch (err) {
     loginAlert.textContent = err.message;
     loginAlert.classList.remove('hidden');
+  } finally {
+    if (boton) boton.disabled = false;
   }
+}
+
+// Inicio de sesión institucional (IdP Grupo 01)
+document.getElementById('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const correo = document.getElementById('login-correo').value;
+  const password = document.getElementById('login-password').value;
+  const boton = document.getElementById('btn-login-submit');
+  await ejecutarLogin({ correo, password }, boton);
+});
+
+// Inicio de sesión rápido de demostración (Intranet)
+document.getElementById('btn-login-demo')?.addEventListener('click', async (e) => {
+  const correo = document.getElementById('login-demo-perfil').value;
+  await ejecutarLogin({ correo, modo_demo: true }, e.currentTarget);
 });
 
 function logout() {
@@ -117,6 +134,10 @@ async function initApp() {
   const canGestionarCatalogo = ['DIRECTOR', 'ADMIN'].includes(rol);
   const canGobernar = ['VICEDECANO', 'ADMIN'].includes(rol);
 
+  document.getElementById('card-facultades-ues').classList.toggle('hidden', rol !== 'ADMIN');
+  document.getElementById('tbody-facultades-ues').replaceChildren();
+  document.getElementById('estado-facultades-ues').textContent = '';
+
   // Control estricto de visibilidad por rol
   document.getElementById('card-nueva-asignacion').classList.toggle('hidden', !canPlanificar);
   document.getElementById('card-nueva-materia').classList.toggle('hidden', !canGestionarCatalogo);
@@ -135,7 +156,7 @@ async function initApp() {
 async function loadCatalogos() {
   try {
     state.catalogos = await apiFetch('/carga/catalogos');
-    const { ciclos, escuelas, materias, docentes } = state.catalogos;
+    const { ciclos, escuelas } = state.catalogos;
     const isDirector = state.user.rol === 'DIRECTOR' && state.user.escuela_id;
 
     const selCiclo = document.getElementById('filter-ciclo');
@@ -158,34 +179,20 @@ async function loadCatalogos() {
       .join('');
 
     document.getElementById('doc-escuela').innerHTML = escuelasVisibles
-  .map((e) => `<option value="${e.id}">${e.nombre}</option>`)
-  .join('');
-
-    const materiasVisibles = isDirector
-      ? materias.filter((m) => m.escuela_id === state.user.escuela_id)
-      : materias;
-
-    document.getElementById('asig-materia').innerHTML = materiasVisibles
-      .map((m) => `<option value="${m.id}">${m.codigo} - ${m.nombre} (${m.uv} UV)</option>`)
+      .map((e) => `<option value="${e.id}">${e.nombre}</option>`)
       .join('');
 
-    const docentesOrdenados = [...docentes].sort((a, b) => {
-      if (isDirector) {
-        if (a.escuela_id === state.user.escuela_id && b.escuela_id !== state.user.escuela_id) return -1;
-        if (a.escuela_id !== state.user.escuela_id && b.escuela_id === state.user.escuela_id) return 1;
-      }
-      return a.apellidos.localeCompare(b.apellidos);
-    });
+    const syncEscuelaEl = document.getElementById('sync-escuela-local');
+    if (syncEscuelaEl) {
+      syncEscuelaEl.innerHTML = escuelasVisibles
+        .map((e) => `<option value="${e.id}">${e.nombre}</option>`)
+        .join('');
+    }
 
-    const docentesOptions = docentesOrdenados
-      .map((d) => {
-        const escTag = d.escuela_id ? `[${d.escuela_id.replace('ESC-', '')}] ` : '';
-        return `<option value="${d.id}">${escTag}${d.nombres} ${d.apellidos} (Máx. ${d.max_horas_semanales}h)</option>`;
-      })
-      .join('');
-    document.getElementById('asig-docente').innerHTML = docentesOptions;
-    document.getElementById('edit-asig-docente').innerHTML = docentesOptions;
-
+    actualizarSelectoresPorEscuela();
+    if (state.user.rol === 'ADMIN') {
+      await cargarEscuelasDisponiblesG01();
+    }
     renderMaterias();
     renderCiclos();
     if (['VICEDECANO', 'ADMIN'].includes(state.user.rol)) {
@@ -195,6 +202,210 @@ async function loadCatalogos() {
     showAlert(err.message);
   }
 }
+
+function actualizarSelectoresPorEscuela() {
+  const { materias, docentes } = state.catalogos;
+  const isDirector = state.user.rol === 'DIRECTOR' && state.user.escuela_id;
+  const escuelaSeleccionada = isDirector
+    ? state.user.escuela_id
+    : document.getElementById('filter-escuela')?.value || '';
+
+  const materiasFiltradas = escuelaSeleccionada
+    ? materias.filter((m) => m.escuela_id === escuelaSeleccionada)
+    : materias;
+
+  const selMateria = document.getElementById('asig-materia');
+  if (selMateria) {
+    selMateria.innerHTML = materiasFiltradas.length
+      ? materiasFiltradas
+          .map((m) => `<option value="${m.id}">${m.codigo} - ${m.nombre} (${m.uv} UV)</option>`)
+          .join('')
+      : '<option value="">No hay asignaturas registradas en esta escuela</option>';
+  }
+
+  async function cargarEscuelasDisponiblesG01() {
+  const selG01 = document.getElementById('sync-codigo-ues');
+  const selLocal = document.getElementById('sync-escuela-local');
+  if (!selG01) return;
+
+  try {
+    const { data } = await apiFetch('/carga/catalogos/escuelas-ues', { cache: 'no-store' });
+    if (!Array.isArray(data) || !data.length) {
+      selG01.innerHTML = '<option value="">Sin escuelas activas en el catálogo</option>';
+      return;
+    }
+
+    selG01.innerHTML = data
+      .map((e) => `<option value="${e.codigo}">${e.codigo} — ${e.nombre} (Plan ${e.plan_id || 'N/A'})</option>`)
+      .join('');
+
+    const emparejarLocal = () => {
+      const cod = selG01.value;
+      if (selLocal && cod) {
+        const targetId = `ESC-${cod.toUpperCase()}`;
+        if ([...selLocal.options].some((o) => o.value === targetId)) {
+          selLocal.value = targetId;
+        }
+      }
+    };
+
+    selG01.onchange = emparejarLocal;
+    emparejarLocal();
+  } catch (err) {
+    selG01.innerHTML = `<option value="">Error cargando escuelas G01: ${err.message}</option>`;
+  }
+}
+
+const docentesOrdenados = [...docentes].sort((a, b) => {
+    if (escuelaSeleccionada) {
+      const aEsLocal = a.escuela_id === escuelaSeleccionada ? 0 : 1;
+      const bEsLocal = b.escuela_id === escuelaSeleccionada ? 0 : 1;
+      if (aEsLocal !== bEsLocal) return aEsLocal - bEsLocal;
+    }
+    return a.apellidos.localeCompare(b.apellidos);
+  });
+
+  const docentesOptions = docentesOrdenados.length
+    ? docentesOrdenados
+        .map((d) => {
+          const escTag = d.escuela_id ? `[${d.escuela_id.replace('ESC-', '')}] ` : '';
+          const topeClase = Math.min(Number(d.max_horas_semanales || 14), 14); return `<option value="${d.id}">${escTag}${d.nombres} ${d.apellidos} (Máx. ${topeClase}h clase)</option>`;
+        })
+        .join('')
+    : '<option value="">No hay docentes registrados en esta escuela</option>';
+
+  const selDocente = document.getElementById('asig-docente');
+  if (selDocente) selDocente.innerHTML = docentesOptions;
+  const selEditDocente = document.getElementById('edit-asig-docente');
+  if (selEditDocente) selEditDocente.innerHTML = docentesOptions;
+}
+
+async function cargarEscuelasDisponiblesG01() {
+  const selG01 = document.getElementById('sync-codigo-ues');
+  const selLocal = document.getElementById('sync-escuela-local');
+  if (!selG01) return;
+
+  try {
+    const { data } = await apiFetch('/carga/catalogos/escuelas-ues', { cache: 'no-store' });
+    if (!Array.isArray(data) || !data.length) {
+      selG01.innerHTML = '<option value="">Sin escuelas activas en el catálogo</option>';
+      return;
+    }
+
+    selG01.innerHTML = data
+      .map((e) => `<option value="${e.codigo}">${e.codigo} — ${e.nombre} (Plan ${e.plan_id || 'N/A'})</option>`)
+      .join('');
+
+    const emparejarLocal = () => {
+      const cod = selG01.value;
+      if (selLocal && cod) {
+        const targetId = `ESC-${cod.toUpperCase()}`;
+        if ([...selLocal.options].some((o) => o.value === targetId)) {
+          selLocal.value = targetId;
+        }
+      }
+    };
+
+    selG01.onchange = emparejarLocal;
+    emparejarLocal();
+  } catch (err) {
+    selG01.innerHTML = `<option value="">Error cargando escuelas G01: ${err.message}</option>`;
+  }
+}
+
+document.getElementById('btn-facultades-ues').addEventListener('click', async (event) => {
+  const boton = event.currentTarget;
+  const estado = document.getElementById('estado-facultades-ues');
+  const tabla = document.getElementById('tbody-facultades-ues');
+  boton.disabled = true;
+  tabla.replaceChildren();
+  estado.textContent = 'Consultando facultades del servicio de catálogos…';
+
+  try {
+    const { data } = await apiFetch('/carga/catalogos/facultades-ues', { cache: 'no-store' });
+    for (const facultad of data) {
+      const fila = tabla.insertRow();
+      fila.insertCell().textContent = facultad.codigo;
+      fila.insertCell().textContent = facultad.nombre;
+    }
+    estado.textContent = `${data.length} facultades recibidas del servicio de catálogos.`;
+  } catch (error) {
+    estado.textContent = error.message;
+  } finally {
+    boton.disabled = false;
+  }
+});
+
+document.getElementById('filtro-mat-paridad')?.addEventListener('change', renderMaterias);
+
+document.getElementById('form-sync-materias-ues')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('btn-sync-materias-ues');
+  const estado = document.getElementById('estado-facultades-ues');
+  const escuela_id = document.getElementById('sync-escuela-local').value;
+  const codigo_escuela_ues = document.getElementById('sync-codigo-ues').value.trim().toUpperCase();
+  const ciclo = document.getElementById('sync-ciclo-paridad').value;
+
+  btn.disabled = true;
+  estado.textContent = `Conectando con Catálogos UES para importar ${codigo_escuela_ues}...`;
+
+  try {
+    const data = await apiFetch('/carga/catalogos/sincronizar-materias', {
+      method: 'POST',
+      body: JSON.stringify({ escuela_id, codigo_escuela_ues, ciclo }),
+    });
+
+    estado.textContent = `✓ ${data.mensaje}`;
+    showAlert(data.mensaje, 'success');
+    await loadCatalogos();
+  } catch (err) {
+    estado.textContent = `✗ ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('btn-sync-escuelas-ues')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const estado = document.getElementById('estado-facultades-ues');
+  btn.disabled = true;
+  estado.textContent = 'Sincronizando escuelas oficiales desde el servicio de catálogos...';
+  try {
+    const data = await apiFetch('/carga/catalogos/sincronizar-escuelas', { method: 'POST' });
+    estado.textContent = `✓ ${data.mensaje}`;
+    showAlert(data.mensaje, 'success');
+    await loadCatalogos();
+  } catch (err) {
+    estado.textContent = `✗ ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('btn-sync-docentes-ues')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const estado = document.getElementById('estado-facultades-ues');
+  const escuela_id_defecto = document.getElementById('sync-escuela-local')?.value || 'ESC-ISI';
+  btn.disabled = true;
+  estado.textContent = 'Sincronizando docentes activos desde el proveedor de identidad...';
+  try {
+    const data = await apiFetch('/carga/catalogos/sincronizar-docentes', {
+      method: 'POST',
+      body: JSON.stringify({ escuela_id_defecto }),
+    });
+    estado.textContent = `✓ ${data.mensaje}`;
+    showAlert(data.mensaje, 'success');
+    await loadCatalogos();
+  } catch (err) {
+    estado.textContent = `✗ ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('tab-btn-materias')?.addEventListener('click', () => {
+  renderMaterias();
+});
 
 async function loadAsignaciones() {
   const cicloId = document.getElementById('filter-ciclo').value;
@@ -441,7 +652,7 @@ function renderDocentesResumen() {
       const horas = state.asignaciones
         .filter((a) => a.docente_id === d.id && a.estado !== 'RECHAZADA')
         .reduce((acc, a) => acc + a.horas_asignadas, 0);
-      const disp = d.max_horas_semanales - horas;
+      const topeClase = Math.min(Number(d.max_horas_semanales || 14), 14); const disp = topeClase - horas;
       const accionHtml = canEditDocente
         ? `<button class="btn btn-secondary" onclick="editarTopeDocente('${d.id}', ${d.max_horas_semanales})">Ajustar Tope</button>`
         : '<span style="color:#9ca3af;font-size:0.82rem;">Solo lectura</span>';
@@ -451,7 +662,7 @@ function renderDocentesResumen() {
           <td>${d.nombres} ${d.apellidos}</td>
           <td>${d.tipo_contratacion.replace('_', ' ')}</td>
           <td><strong>${horas} h</strong></td>
-          <td>${d.max_horas_semanales} h</td>
+          <td>${topeClase} h <small style="color:#6b7280;">(Contrato: ${d.max_horas_semanales}h)</small></td>
           <td>${disp >= 0 ? `${disp} h disponibles` : '<span style="color:#b91c1c;font-weight:600;">Excedido</span>'}</td>
           <td>${accionHtml}</td>
         </tr>`;
@@ -464,7 +675,7 @@ window.editarTopeDocente = (id) => {
   if (!doc) return;
   document.getElementById('edit-doc-id').value = doc.id;
   document.getElementById('edit-doc-nombre').value = `${doc.carnet_empleado} — ${doc.nombres} ${doc.apellidos}`;
-  document.getElementById('edit-doc-contrato').value = doc.tipo_contratacion;
+  document.getElementById('edit-doc-contrato').value = (doc.tipo_contratacion || 'TIEMPO_COMPLETO').toUpperCase().replace(/\s+/g, '_');
   const maxInput = document.getElementById('edit-doc-max-horas');
   maxInput.value = doc.max_horas_semanales;
   document.getElementById('modal-docente').classList.remove('hidden');
@@ -476,7 +687,7 @@ window.cerrarModalDocente = () => {
 };
 
 document.getElementById('edit-doc-contrato')?.addEventListener('change', (e) => {
-  const map = { TIEMPO_COMPLETO: 40, MEDIO_TIEMPO: 20, HORA_CLASE: 12 };
+  const map = { TIEMPO_COMPLETO: 14, MEDIO_TIEMPO: 14, HORA_CLASE: 12 };
   document.getElementById('edit-doc-max-horas').value = map[e.target.value] || 40;
 });
 
@@ -501,7 +712,7 @@ document.getElementById('form-editar-docente')?.addEventListener('submit', async
 });
 
 document.getElementById('doc-contrato')?.addEventListener('change', (e) => {
-  const map = { TIEMPO_COMPLETO: 40, MEDIO_TIEMPO: 20, HORA_CLASE: 12 };
+  const map = { TIEMPO_COMPLETO: 14, MEDIO_TIEMPO: 14, HORA_CLASE: 12 };
   document.getElementById('doc-max-horas').value = map[e.target.value] || 40;
 });
 
@@ -532,19 +743,30 @@ document.getElementById('form-docente')?.addEventListener('submit', async (e) =>
 
 function renderMaterias() {
   const tbody = document.getElementById('tbody-materias');
-  const isDirector = state.user.rol === 'DIRECTOR' && state.user.escuela_id;
-  const escuelaSeleccionada = document.getElementById('filter-escuela').value;
+  if (!tbody) return;
 
-  let lista = state.catalogos.materias;
+  const isDirector = state.user.rol === 'DIRECTOR' && state.user.escuela_id;
+  const escuelaSeleccionada = document.getElementById('filter-escuela')?.value || '';
+  const filtroParidad = document.getElementById('filtro-mat-paridad')?.value || 'TODOS';
+
+  let lista = Array.isArray(state.catalogos?.materias) ? state.catalogos.materias : [];
+
   if (isDirector) {
     lista = lista.filter((m) => m.escuela_id === state.user.escuela_id);
   } else if (escuelaSeleccionada) {
     lista = lista.filter((m) => m.escuela_id === escuelaSeleccionada);
   }
 
+  if (filtroParidad !== 'TODOS') {
+    lista = lista.filter((m) => {
+      const paridad = m.paridad_ciclo || 'AMBOS';
+      return paridad === filtroParidad || paridad === 'AMBOS';
+    });
+  }
+
   if (!lista.length) {
     tbody.innerHTML =
-      '<tr><td colspan="5" style="text-align:center;color:#6b7280;">No hay asignaturas registradas para la escuela seleccionada.</td></tr>';
+      '<tr><td colspan="6" style="text-align:center;color:#6b7280;">No hay asignaturas registradas para la escuela y ciclo seleccionados.</td></tr>';
     return;
   }
 
@@ -552,6 +774,7 @@ function renderMaterias() {
     .map(
       (m) => `
       <tr>
+        <td>${m.ciclo_pensum ? `Ciclo ${m.ciclo_pensum}` : m.paridad_ciclo || 'General'}</td>
         <td><strong>${m.codigo}</strong></td>
         <td>${m.nombre}</td>
         <td>${m.uv}</td>
@@ -751,6 +974,41 @@ document.getElementById('form-ciclo').addEventListener('submit', async (e) => {
 });
 
 document.getElementById('filter-ciclo').addEventListener('change', loadAsignaciones);
-document.getElementById('filter-escuela').addEventListener('change', loadAsignaciones);
+document.getElementById('filter-escuela').addEventListener('change', () => {
+  actualizarSelectoresPorEscuela();
+  loadAsignaciones();
+});
 
-initApp();
+async function procesarRetornoSso() {
+  const params = new URLSearchParams(window.location.search);
+  const ssoToken = params.get('sso_token');
+  const ssoError = params.get('sso_error');
+
+  if (ssoError) {
+    window.history.replaceState({}, document.title, window.location.pathname);
+    const loginAlert = document.getElementById('login-alert');
+    if (loginAlert) {
+      loginAlert.textContent = ssoError;
+      loginAlert.classList.remove('hidden');
+    }
+    return;
+  }
+
+  if (ssoToken) {
+    window.history.replaceState({}, document.title, window.location.pathname);
+    try {
+      const res = await fetch('/api/v1/auth/me', {
+        headers: { Authorization: `Bearer ${ssoToken}` },
+      });
+      const data = await res.json();
+      if (res.ok && data.user) {
+        state.token = ssoToken;
+        state.user = data.user;
+        localStorage.setItem('ues_carga_token', state.token);
+        localStorage.setItem('ues_carga_user', JSON.stringify(state.user));
+      }
+    } catch (_) {}
+  }
+}
+
+procesarRetornoSso().finally(() => initApp());

@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "test": "jest --runInBand --verbose"
   },
   "dependencies": {
     "cors": "^2.8.5",
@@ -12,5 +13,9 @@
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.11.5",
     "redis": "^4.6.13"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "supertest": "^7.0.0"
   }
 }
